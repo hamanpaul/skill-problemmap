@@ -38,6 +38,24 @@ FAILURE_EVENTS = {
 }
 
 
+def detect_failure_event_type(record: dict[str, Any]) -> str | None:
+    top_level = record.get("event_type")
+    if isinstance(top_level, str) and top_level in FAILURE_EVENTS:
+        return top_level
+
+    if record.get("type") != "event_msg":
+        return None
+
+    payload = record.get("payload")
+    if not isinstance(payload, dict):
+        return None
+
+    payload_type = payload.get("type")
+    if isinstance(payload_type, str) and payload_type in FAILURE_EVENTS:
+        return payload_type
+    return None
+
+
 def collect_strings(value: Any) -> list[str]:
     out: list[str] = []
     if isinstance(value, str):
@@ -74,8 +92,8 @@ def normalize_text(strings: list[str]) -> str:
 def score_record(record: dict[str, Any]) -> tuple[int, list[str]]:
     reasons: list[str] = []
     score = 0
-    event_type = str(record.get("event_type", "")).strip()
-    if event_type in FAILURE_EVENTS:
+    event_type = detect_failure_event_type(record)
+    if event_type:
         score += 3
         reasons.append(f"event:{event_type}")
 
@@ -110,11 +128,17 @@ def pick_anchor(records: list[dict[str, Any]]) -> tuple[int, list[str], int]:
     return best_index, reasons, best_score
 
 
-def extract_case(records: list[dict[str, Any]], source: Path) -> dict[str, Any]:
+def extract_case_at_index(
+    records: list[dict[str, Any]],
+    source: Path,
+    anchor_idx: int,
+    anchor_event_type: str | None = None,
+) -> dict[str, Any]:
     if not records:
         raise ValueError("session file is empty")
+    if anchor_idx < 0 or anchor_idx >= len(records):
+        raise ValueError(f"anchor index out of range: {anchor_idx}")
 
-    anchor_idx, reasons, score = pick_anchor(records)
     start = max(0, anchor_idx - 5)
     end = min(len(records), anchor_idx + 3)
     window = records[start:end]
@@ -130,14 +154,18 @@ def extract_case(records: list[dict[str, Any]], source: Path) -> dict[str, Any]:
     evidence = [normalize_text(collect_strings(record)) for record in window]
     evidence = [item for item in evidence if item]
     anchor_record = records[anchor_idx]
+    score, reasons = score_record(anchor_record)
     exit_codes = collect_nonzero_codes(anchor_record)
+    anchor_event_type = anchor_event_type or detect_failure_event_type(anchor_record)
+    if anchor_event_type and f"event:{anchor_event_type}" not in reasons:
+        reasons = [f"event:{anchor_event_type}", *reasons]
 
     return {
         "status": "ok",
         "source_session": str(source),
         "anchor_index": anchor_idx,
         "anchor_score": score,
-        "anchor_event_type": anchor_record.get("event_type"),
+        "anchor_event_type": anchor_event_type,
         "anchor_reasons": reasons,
         "anchor_exit_codes": exit_codes,
         "expected": expected,
@@ -146,6 +174,13 @@ def extract_case(records: list[dict[str, Any]], source: Path) -> dict[str, Any]:
         "evidence": evidence,
         "recent_actions": evidence[-5:],
     }
+
+
+def extract_case(records: list[dict[str, Any]], source: Path) -> dict[str, Any]:
+    if not records:
+        raise ValueError("session file is empty")
+    anchor_idx, _, _ = pick_anchor(records)
+    return extract_case_at_index(records, source, anchor_idx)
 
 
 def main() -> int:

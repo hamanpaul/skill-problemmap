@@ -1,6 +1,11 @@
 ---
 name: problemmap
 description: Diagnose failing AI or agent sessions with ProblemMap PM1 + Atlas route-first routing, GitHub-backed reference fallback, GlobalFixMap handoff, and evolve-ready experience artifacts.
+used_with:
+  - evolve
+related:
+  - codex-project-insights
+  - codex-lesson
 ---
 
 # problemmap
@@ -44,6 +49,13 @@ If the input is raw session history, extract a failure-bearing case first with `
 4. Diagnose with route-first discipline using PM1 + Atlas.
 5. Only after the route is stable, hand off to `GlobalFixMap` for downstream fix routing.
 6. If the diagnosis passes the writeback gate, emit an experience artifact for `evolve` with `scripts/emit_problemmap_event.py`.
+
+## Evolve routing policy
+- Route `turn_aborted` to ProblemMap before writing generic AGENTS rules, so interruption events become case-level diagnoses instead of abstract advice.
+- Route `context_compacted` to ProblemMap whenever continuity loss is plausible, and distinguish F3 continuity loss from F4 execution closure failure.
+- Capture one case per concrete anchor event; do not collapse multiple interruptions or compactions into one decorative session summary.
+- Only emit `experience_artifact` when `confidence >= medium` and `evidence_sufficiency != weak`.
+- Prefer `problemmap-atlas-f*` event types over generic topic labels so downstream evolve routing stays family-first.
 
 ## Packaged Helpers
 - `scripts/ensure_upstream_problemmap.py`
